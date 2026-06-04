@@ -15,7 +15,7 @@ LLM providers emit tokens as they generate them. By the time a post-hoc filter s
 
 warden adds a third stage as a first-class pipeline citizen: **stream**. SSE frames are parsed into a normalized event model, text deltas flow through a boundary-buffered filter, and redacted output is re-serialized back into the client's dialect — all before the bytes leave the process. The input and output stages are still there, covering non-streaming calls and prompt sanitization.
 
-The filter makes one hard guarantee: **chunk-boundary invariance**. Given the same cumulative stream content, any re-chunking of the SSE frames produces byte-identical redacted output. How fast the provider delivers tokens does not affect what the client receives. This is enforced by a dedicated invariance test suite, including whitespace-free overflow cases, and verified by 576-case fuzzing during review.
+The filter makes one hard guarantee: **chunk-boundary invariance**. Given the same cumulative stream content, any re-chunking of the SSE frames produces byte-identical redacted output, for any entity match that fits within the filter's hold window (see [Honest scope](#honest-scope) for the degenerate-match exception). How fast the provider delivers tokens does not affect what the client receives. This is enforced by a dedicated invariance test suite — including whitespace-free overflow cases and a 192-case deterministic re-chunking fuzz — that runs in CI on every push.
 
 ---
 
@@ -38,14 +38,20 @@ bash examples/curl-openai.sh
 You will see output like:
 
 ```
-data: {"id":"mock-1","object":"chat.completion.chunk","choices":[{"delta":{"content":"Please contact billing at "},"index":0}]}
+data: {"id":"chatcmpl-demo","model":"mock","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
 
-data: {"id":"mock-1","object":"chat.completion.chunk","choices":[{"delta":{"content":"[REDACTED_EMAIL]"},"index":0}]}
+data: {"choices":[{"index":0,"delta":{"content":"Sure — "},"finish_reason":null}]}
 
-data: {"id":"mock-1","object":"chat.completion.chunk","choices":[{"delta":{"content":" or use card ending in [REDACTED_CREDIT_CARD]."},"index":0}]}
+data: {"choices":[{"index":0,"delta":{"content":"contact "},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"[REDACTED_EMAIL] or card [REDACTED_CREDIT_CARD] for billing. Anything else?"},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":20}}
 
 data: [DONE]
 ```
+
+The mock provider streams its reply in 9-character chunks — the email arrives split across several SSE frames — yet the client sees one clean placeholder.
 
 The raw email address and credit card number never reach the client.
 
@@ -234,7 +240,7 @@ The gateway rejects requests outside a ±300-second window and caches signatures
 
 **Regex-tier PII only.** The detector suite covers structured PII (email, phone, card, SSN, IBAN, IP, MAC, URL, crypto) and common secret patterns, all with checksum validation where applicable (Luhn for credit cards, mod-97 for IBAN). It does not detect freeform names, addresses, or locations. Those require NER. The `Check` interface is designed to be pluggable; a Presidio-backed tier is the documented upgrade path for NER coverage.
 
-**Pathological dense text.** Unbroken text longer than 256 characters with no whitespace that also contains greedy-matched entities (long URLs, emails) can push past the hold window. Entities are still redacted; the tradeoff is that extreme cases may buffer more before releasing or cut at a slightly imprecise boundary. This is a documented limitation of the regex-tier approach.
+**Pathological dense text.** Unbroken text longer than 256 characters with no whitespace can produce degenerate greedy matches (an email or URL pattern absorbing hundreds of adjacent non-whitespace characters) that exceed the hold window. In that regime, already-released text cannot be retro-matched, so the redaction boundary — and therefore byte-identity across chunkings — depends on when the window overflowed. Realistic entities are bounded and unaffected; this is a documented limitation of the regex-tier approach on adversarially dense input.
 
 **Single-node rate limiting.** Token buckets are in-memory. The `Store` interface is the Redis seam — a Redis-backed implementation is on the roadmap but not included. Horizontal deployments will get independent per-node buckets until then.
 

@@ -105,4 +105,36 @@ describe('StreamFilter', () => {
       expect(run(rechunk(msg, sizes)).out).toBe(single)
     }
   })
+
+  it('fuzz: invariance holds across entity offsets, padding styles, and chunkings', () => {
+    // Deterministic sweep: entities placed at offsets that straddle the TAIL_HOLD/MAX_HOLD
+    // release boundaries, embedded in whitespace-rich and whitespace-free padding,
+    // compared across four chunkings. 2 entities × 12 offsets × 2 paddings × 4 chunkings
+    // = 192 single-vs-rechunked comparisons.
+    //
+    // The '!' delimiters in the whitespace-free template keep the entity a *bounded* match:
+    // without them the email regex greedily absorbs the entire z-run into one degenerate
+    // match wider than the hold window, which is the documented "pathological dense text"
+    // limitation (see README Honest scope), not the invariance guarantee under test.
+    const entities = ['a@b.com', '4111 1111 1111 1111']
+    const offsets = [180, 187, 194, 201, 208, 215, 222, 229, 236, 243, 250, 257]
+    const chunkings = [[1], [3], [17], [101]]
+    let cases = 0
+    for (const entity of entities) {
+      for (const offset of offsets) {
+        for (const wordy of [true, false]) {
+          const pad = wordy ? 'word '.repeat(80) : 'z'.repeat(400)
+          const msg = wordy
+            ? pad.slice(0, offset) + entity + ' ' + pad.slice(0, 120)
+            : pad.slice(0, offset) + '!' + entity + '!' + pad.slice(0, 120)
+          const single = run([msg]).out
+          for (const sizes of chunkings) {
+            expect(run(rechunk(msg, sizes)).out).toBe(single)
+            cases++
+          }
+        }
+      }
+    }
+    expect(cases).toBe(192)
+  })
 })
