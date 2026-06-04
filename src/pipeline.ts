@@ -31,14 +31,19 @@ export function makeHandler(adapter: ProviderAdapter, providerName: string, deps
 
   return async function handle(req: Request, res: Response): Promise<void> {
     // ---- 1. auth -------------------------------------------------------
-    const presented =
-      (req.headers.authorization?.replace(/^Bearer /, '') ?? '') ||
-      (req.headers['x-api-key'] as string | undefined ?? '')
-    const vkey = findVirtualKey(presented, config.virtual_keys)
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    const xApiKey = req.headers['x-api-key'] as string | undefined
+    const vkey =
+      (bearer ? findVirtualKey(bearer, config.virtual_keys) : undefined) ??
+      (xApiKey ? findVirtualKey(xApiKey, config.virtual_keys) : undefined)
     if (!vkey) { jsonError(res, 401, 'authentication_error', 'invalid or missing API key'); return }
 
     if (vkey.hmac.enabled) {
-      const secret = process.env[vkey.hmac.secret_env ?? ''] ?? ''
+      if (!vkey.hmac.secret_env || !process.env[vkey.hmac.secret_env]) {
+        jsonError(res, 500, 'configuration_error', 'HMAC secret not configured for this key')
+        return
+      }
+      const secret = process.env[vkey.hmac.secret_env]!
       const ts = Number(req.headers['x-warden-timestamp'])
       const sig = String(req.headers['x-warden-signature'] ?? '')
       const rawBody = (req as Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body)

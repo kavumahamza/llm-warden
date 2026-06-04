@@ -101,4 +101,32 @@ describe('warden HTTP behavior', () => {
     server.close()
     expect(res.status).toBe(200)
   })
+
+  it('500 configuration_error when HMAC enabled but secret env missing', async () => {
+    const hmacConfig: WardenConfig = {
+      ...config,
+      virtual_keys: [{ name: 'hmac-app', key_hash: hashKey('hmac-key'), rate_limit: { rpm: 60, burst: 5 }, hmac: { enabled: true, secret_env: 'WARDEN_TEST_HMAC_MISSING' } }],
+    }
+    delete process.env.WARDEN_TEST_HMAC_MISSING
+    const hmacApp = createApp({ config: hmacConfig, store: new InMemoryStore(), engine: new GuardrailEngine(hmacConfig.guardrails), breakers: new Map([['openai_compat', new CircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 })]]), replayCache: new ReplayCache(), fetchImpl: stubFetch })
+    const res = await post(hmacApp, CHAT, 'hmac-key')
+    expect(res.status).toBe(500)
+    const body = await res.json() as { error: { type: string } }
+    expect(body.error.type).toBe('configuration_error')
+  })
+
+  it('valid x-api-key works even when Authorization holds garbage', async () => {
+    const server = app.listen(0)
+    const port = (server.address() as { port: number }).port
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Basic xyz', 'x-api-key': 'demo-key' },
+        body: JSON.stringify(CHAT),
+      })
+      expect(res.status).toBe(200)
+    } finally {
+      server.close()
+    }
+  })
 })
