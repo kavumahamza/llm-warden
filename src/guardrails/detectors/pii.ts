@@ -71,7 +71,9 @@ export function detectPii(text: string, entities?: PiiEntityName[]): Detection[]
     if (!wanted.has(entity)) continue
     for (const p of PATTERNS.filter((p) => p.entity === entity)) {
       for (const m of text.matchAll(p.regex)) {
-        const value = m[0]
+        // Trim trailing separator chars that regex may have consumed (e.g. card patterns
+        // include optional [ -]? after each digit, which can eat a trailing space).
+        const value = m[0].replace(/[ -]+$/, '')
         if (p.validate && !p.validate(value)) continue
         const start = m.index
         const end = start + value.length
