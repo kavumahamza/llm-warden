@@ -46,4 +46,9 @@ describe('parseConfig', () => {
     const bad = VALID.replace('sha256:', 'md5:')
     expect(() => parseConfig(bad)).toThrow(/key_hash/)
   })
+
+  it('rejects empty blocklist terms', () => {
+    const bad = VALID.replace('terms: []', "terms: ['ok', '']")
+    expect(() => parseConfig(bad)).toThrow(/blocklist\.terms/)
+  })
 })

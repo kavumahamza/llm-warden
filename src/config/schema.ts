@@ -39,7 +39,7 @@ export const ConfigSchema = z.object({
     pii: z.object({ ...guardrailBase, entities: z.array(PiiEntity) }),
     secrets: z.object(guardrailBase),
     injection: z.object(guardrailBase),
-    blocklist: z.object({ ...guardrailBase, terms: z.array(z.string()) }),
+    blocklist: z.object({ ...guardrailBase, terms: z.array(z.string().min(1)) }),
   }),
 })
 

@@ -46,4 +46,10 @@ describe('GuardrailEngine', () => {
     const r = engine.run('input', 'summarize the attached report')
     expect(r.verdict).toEqual({ decision: 'allow', detections: [], transformed: false })
   })
+
+  it('ignores empty blocklist terms instead of hanging', () => {
+    const g = { ...guardrails, blocklist: { ...guardrails.blocklist, terms: [''] } }
+    const e = new GuardrailEngine(g)
+    expect(e.run('input', 'any text').verdict.decision).toBe('allow')
+  })
 })

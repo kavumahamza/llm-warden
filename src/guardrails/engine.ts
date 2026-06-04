@@ -10,6 +10,11 @@ const SEVERITY: Record<ActionName, number> = { allow: 0, flag: 1, redact: 2, blo
 
 export interface EngineResult {
   verdict: Verdict
+  /**
+   * Guarded text. Only redacted when verdict.decision === 'redact'.
+   * When decision === 'block', this is the ORIGINAL text — callers must not
+   * log or forward it; use verdict.detections for diagnostics.
+   */
   text: string
 }
 
