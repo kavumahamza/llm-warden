@@ -77,14 +77,22 @@ export class StreamFilter {
       return { text: '', blocked: false, detections: found }
     }
 
-    // 4. map redactedCut back to raw buf offset
-    //    Walk the accepted detections in order; each shifts the mapping.
+    // 4. map redactedCut back to raw buf offset, clamping down to placeholder
+    //    boundaries so emit and buf-trim are always consistent.
     //    accepted = the detections actually applied by applyRedactions (greedy, no-overlap).
     const accepted = resolveAccepted(found)
-    const rawCut = redactedToRaw(redactedCut, accepted)
+    const { redactedCut: clampedRedactedCut, rawCut } = computeConsistentCut(redactedCut, accepted)
+
+    if (clampedRedactedCut === 0) {
+      // Clamping pushed the cut all the way back (placeholder at the very start of the cut
+      // window); nothing to release this push — forward progress is guaranteed because the
+      // placeholder region will eventually move > TAIL_HOLD from the live edge.
+      this.allDetections.push(...found)
+      return { text: '', blocked: false, detections: found }
+    }
 
     // 5. emit the redacted slice, keep raw remainder
-    const out = redacted.slice(0, redactedCut)
+    const out = redacted.slice(0, clampedRedactedCut)
     this.buf = this.buf.slice(rawCut)
     this.allDetections.push(...found)
     return { text: out, blocked: false, detections: found }
@@ -108,16 +116,23 @@ function resolveAccepted(detections: Detection[]): Detection[] {
 }
 
 /**
- * Convert a cut position in the redacted string back to a position in the
- * raw (pre-redaction) string.
+ * Compute a consistent {redactedCut, rawCut} pair such that neither value
+ * lands inside a placeholder's redacted span.
  *
- * Each accepted detection at raw [start, end) is replaced by a placeholder
- * of length `placeholderLen`. The mapping is a piecewise linear shift:
- * - text before detection.start is unchanged
- * - within the placeholder, the raw position is clamped to detection.end
- * - after the detection, offset shifts by (placeholderLen - (end - start))
+ * If the proposed `redactedCut` falls strictly inside a placeholder at
+ * redacted [pStart, pEnd), we clamp it DOWN to `pStart` (hold the whole
+ * entity) and set rawCut to that detection's raw start — so the emitted
+ * redacted slice ends cleanly before the placeholder and the raw buffer is
+ * trimmed to exactly the same logical boundary.
+ *
+ * Walking through accepted detections piecewise:
+ *   - gap before detection: raw == redacted, both advance together
+ *   - at placeholder: redacted advances by placeholderLen, raw advances by (end-start)
  */
-function redactedToRaw(redactedCut: number, accepted: Detection[]): number {
+function computeConsistentCut(
+  redactedCut: number,
+  accepted: Detection[],
+): { redactedCut: number; rawCut: number } {
   let rawPos = 0
   let redactedPos = 0
 
@@ -127,25 +142,25 @@ function redactedToRaw(redactedCut: number, accepted: Detection[]): number {
     // Advance through the gap before this detection (raw == redacted here)
     const gapRaw = d.start - rawPos
     if (redactedPos + gapRaw >= redactedCut) {
-      // The cut falls within this gap (pre-detection passthrough)
-      rawPos += redactedCut - redactedPos
-      return rawPos
+      // The cut falls within this gap — clean boundary, no clamping needed.
+      const offset = redactedCut - redactedPos
+      return { redactedCut, rawCut: rawPos + offset }
     }
     rawPos += gapRaw
     redactedPos += gapRaw
 
-    // Now at the placeholder
-    if (redactedPos + placeholderLen >= redactedCut) {
-      // The cut falls within or at the end of this placeholder.
-      // The placeholder maps to raw [d.start, d.end).
-      // Clamp to d.end — we must not split within a redacted span.
-      return d.end
+    // Now at the placeholder: redacted span is [redactedPos, redactedPos + placeholderLen).
+    if (redactedPos + placeholderLen > redactedCut) {
+      // The cut falls STRICTLY INSIDE this placeholder — clamp down to placeholder start
+      // so no partial placeholder is ever emitted.
+      return { redactedCut: redactedPos, rawCut: rawPos }
     }
+    // Cut is at or after the end of this placeholder — consume it and continue.
     rawPos = d.end
     redactedPos += placeholderLen
   }
 
   // Cut falls after all detections — remainder maps 1:1
-  rawPos += redactedCut - redactedPos
-  return rawPos
+  const offset = redactedCut - redactedPos
+  return { redactedCut, rawCut: rawPos + offset }
 }

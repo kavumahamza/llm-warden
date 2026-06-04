@@ -80,4 +80,29 @@ describe('StreamFilter', () => {
     const b = f.flush()
     expect(a.text + b.text).toBe('ends without whitespace:[REDACTED_EMAIL]')
   })
+
+  it('overflow path: never emits a truncated placeholder (whitespace-free invariance)', () => {
+    // 238 z's + '!!' breaks greedy email match; 'a@b.com' (7 chars) detected at raw [240,247);
+    // 55 digit chars as tail (digits can't extend TLD so email ends at 247).
+    // redacted = 240 + '[REDACTED_EMAIL]'(16) + 55 = 311 chars; limit = 311-64 = 247, which
+    // falls INSIDE the placeholder at redacted [240,256) → single-push truncates '[REDACT…'.
+    const msg = 'z'.repeat(238) + '!!' + 'a@b.com' + '1'.repeat(55)
+    const single = run([msg]).out
+    expect(single).not.toMatch(/\[REDACTED_[A-Z_]*$/)        // no dangling partial at any boundary…
+    expect(single).not.toMatch(/\[REDACTED_EMAIL(?!\])/)     // …and specifically not a truncated EMAIL placeholder
+    for (const sizes of [[1], [7], [50], [255], [13, 2]]) {
+      expect(run(rechunk(msg, sizes)).out).toBe(single)
+    }
+  })
+
+  it('overflow path with an email inside unbroken text', () => {
+    // Similar: 190 x's + '@@' to break greedy match + 'b@c.io' (6 chars) at raw [192,198)
+    // + 60 digit chars. redacted = 192 + 16 + 60 = 268; limit = 268-64 = 204, inside [192,208) → BUG.
+    const msg = 'x'.repeat(190) + '@@' + 'b@c.io' + '9'.repeat(60)
+    const single = run([msg]).out
+    expect(single).toContain('[REDACTED_EMAIL]')
+    for (const sizes of [[1], [11], [64]]) {
+      expect(run(rechunk(msg, sizes)).out).toBe(single)
+    }
+  })
 })
