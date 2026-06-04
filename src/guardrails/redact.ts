@@ -1,14 +1,23 @@
 import type { Detection } from './types.js'
 
-/** Replace detection spans with [REDACTED_<ENTITY>] placeholders, right-to-left. */
+/**
+ * Replace detection spans with [REDACTED_<ENTITY>] placeholders.
+ * Overlapping detections are resolved before applying: earliest start wins,
+ * with the longer span winning ties — so an enclosing span always beats
+ * a span nested inside it.
+ */
 export function applyRedactions(text: string, detections: Detection[]): string {
-  const sorted = [...detections].sort((a, b) => b.start - a.start)
+  const candidates = [...detections].sort((a, b) => a.start - b.start || b.end - a.end)
+  const accepted: Detection[] = []
+  let coveredUpTo = -1
+  for (const d of candidates) {
+    if (d.start < coveredUpTo) continue // overlaps an accepted span: skip
+    accepted.push(d)
+    coveredUpTo = d.end
+  }
   let out = text
-  let lastStart = Infinity
-  for (const d of sorted) {
-    if (d.end > lastStart) continue // overlap with an already-applied span: skip
+  for (const d of [...accepted].reverse()) {
     out = `${out.slice(0, d.start)}[REDACTED_${d.entity_type}]${out.slice(d.end)}`
-    lastStart = d.start
   }
   return out
 }
