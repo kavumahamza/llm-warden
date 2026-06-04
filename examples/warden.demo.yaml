@@ -1,0 +1,28 @@
+# Docker-compose demo config — mock provider only.
+providers:
+  openai_compat:
+    base_url: http://mock-provider:9797/v1
+    api_key_env: OPENAI_API_KEY
+
+virtual_keys:
+  - name: demo-app
+    # hash of "demo-key"
+    key_hash: "sha256:c48a01f49fd0f2cc404bc3cbbc80e91457a3d41bb429a695243de4c61794155c"
+    rate_limit: { rpm: 60, burst: 10 }
+    hmac: { enabled: false }
+
+guardrails:
+  pii:
+    stages: [input, stream, output]
+    entities: [EMAIL, PHONE, CREDIT_CARD, US_SSN, IBAN, IP_ADDRESS, MAC, URL, CRYPTO]
+    action: redact
+  secrets:
+    stages: [input, stream, output]
+    action: block
+  injection:
+    stages: [input]
+    action: flag
+  blocklist:
+    stages: [input, output]
+    terms: []
+    action: block

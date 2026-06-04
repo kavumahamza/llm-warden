@@ -1,0 +1,16 @@
+services:
+  mock-provider:
+    image: node:22-slim
+    working_dir: /app
+    volumes: [ "./examples:/app/examples", "./node_modules:/app/node_modules", "./package.json:/app/package.json" ]
+    command: ["npx", "tsx", "examples/mock-provider.ts"]
+    ports: ["9797:9797"]
+
+  warden:
+    build: .
+    depends_on: [mock-provider]
+    environment:
+      WARDEN_CONFIG: /config/warden.yaml
+      OPENAI_API_KEY: mock-key
+    volumes: [ "./examples/warden.demo.yaml:/config/warden.yaml:ro" ]
+    ports: ["8787:8787"]
